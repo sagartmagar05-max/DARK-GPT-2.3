@@ -71,6 +71,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.security.RuntimeFirebaseConfig
 import com.example.ui.theme.CyberTeal
 import com.example.ui.theme.DarkObsidian
 import com.example.ui.theme.DarkOutline
@@ -103,10 +104,13 @@ private fun resolveDefaultWebClientId(context: Context): String? {
         "string",
         context.packageName
     )
-    if (resId == 0) return null
-    return runCatching { context.getString(resId) }
-        .getOrNull()
-        ?.takeIf { it.isNotBlank() }
+    if (resId != 0) {
+        val fromRes = runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        if (fromRes != null) return fromRes
+    }
+    return RuntimeFirebaseConfig.getSavedWebClientId(context)
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

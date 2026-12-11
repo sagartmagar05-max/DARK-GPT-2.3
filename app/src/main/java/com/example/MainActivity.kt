@@ -26,16 +26,27 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +57,9 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -59,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,10 +81,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -80,6 +98,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.model.ADMIN_EMAIL_ADDRESS
 import com.example.data.model.StudioMode
+import com.example.security.RuntimeFirebaseConfig
 import com.example.security.configureAppCheck
 import com.example.ui.DarkGptViewModel
 import com.example.ui.StreamState
@@ -112,6 +131,7 @@ import com.example.ui.theme.DarkSurfaceElevated
 import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.SilverText
+import com.example.ui.theme.StatusError
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -150,35 +170,47 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Configure Firebase App Check safely before any AI or Firestore calls
-        runCatching { configureAppCheck(this, intent) }
+        // Initialize Firebase safely (bundled or runtime-saved) and App Check before any AI/Firestore calls
+        runCatching {
+            RuntimeFirebaseConfig.ensureInitialized(this)
+            configureAppCheck(this, intent)
+        }
 
         enableEdgeToEdge()
         setContent {
             DarkGptTheme {
-                DarkGptAppRoot()
+                DarkGptAppRoot(intent = intent)
             }
         }
     }
 }
 
 @Composable
-fun DarkGptAppRoot() {
+fun DarkGptAppRoot(intent: Intent? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    var firebaseReadyNonce by remember { mutableIntStateOf(0) }
 
-    val auth: FirebaseAuth? = remember(context) {
+    val auth: FirebaseAuth? = remember(context, firebaseReadyNonce) {
         runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
+            if (RuntimeFirebaseConfig.ensureInitialized(context) &&
+                FirebaseApp.getApps(context).isNotEmpty()
+            ) {
+                Firebase.auth
+            } else {
+                null
             }
-            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
         }.getOrNull()
     }
 
     if (auth == null) {
-        FirebaseSetupNoticeScreen()
+        FirebaseSetupNoticeScreen(
+            onConfigured = {
+                runCatching { configureAppCheck(context, intent) }
+                firebaseReadyNonce++
+            }
+        )
         return
     }
 
@@ -240,12 +272,37 @@ fun DarkGptAppRoot() {
 }
 
 @Composable
-private fun FirebaseSetupNoticeScreen() {
+private fun FirebaseSetupNoticeScreen(
+    onConfigured: () -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var pastedJson by rememberSaveable { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var infoMsg by remember { mutableStateOf<String?>(null) }
+
+    val jsonPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            RuntimeFirebaseConfig.readJsonFromUri(context, uri)
+                .onSuccess { text ->
+                    pastedJson = text
+                    RuntimeFirebaseConfig.applyFromJsonString(context, text)
+                        .onSuccess { onConfigured() }
+                        .onFailure { errorMsg = it.localizedMessage ?: "Invalid google-services.json file." }
+                }
+                .onFailure { errorMsg = it.localizedMessage ?: "Unable to read selected file." }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(DarkObsidian)
-            .padding(24.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
+            .padding(20.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -254,10 +311,12 @@ private fun FirebaseSetupNoticeScreen() {
             border = BorderStroke(1.5.dp, NeonViolet),
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 440.dp)
+                .widthIn(max = 460.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -267,17 +326,96 @@ private fun FirebaseSetupNoticeScreen() {
                     color = NeonViolet
                 )
                 Text(
-                    text = "Firebase Config Missing in APK",
+                    text = "Quick Firebase Setup Needed",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = SilverText,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "This GitHub APK was built without app/google-services.json.\n\nTo enable Google Sign-In and AI inside GitHub APKs, add GOOGLE_SERVICES_JSON to your GitHub Repository Secrets and re-run Build Dark GPT APK, or export the APK directly from AI Studio.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "GitHub APK ma `app/google-services.json` auto-include hudaina. App turuntai chalauna tala madhye ek tarika apnaunuhos:\n\n1. AI Studio -> app/google-services.json copy garera yaha Import / Paste garnuhos, OR\n2. GitHub Repository Settings -> Secrets -> Actions ma `GOOGLE_SERVICES_JSON` secret add garera workflow re-run garnuhos.",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MutedSilver,
                     textAlign = TextAlign.Center
                 )
+
+                OutlinedButton(
+                    onClick = { jsonPicker.launch(arrayOf("application/json", "*/*")) },
+                    border = BorderStroke(1.dp, CyberTeal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = CyberTeal, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Import google-services.json File", color = CyberTeal)
+                }
+
+                OutlinedTextField(
+                    value = pastedJson,
+                    onValueChange = {
+                        pastedJson = it
+                        errorMsg = null
+                    },
+                    placeholder = { Text("Paste app/google-services.json JSON here…", color = MutedSilver) },
+                    minLines = 3,
+                    maxLines = 5,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = DarkSurface,
+                        unfocusedContainerColor = DarkSurface,
+                        focusedBorderColor = NeonViolet,
+                        unfocusedBorderColor = DarkOutline,
+                        focusedTextColor = SilverText,
+                        unfocusedTextColor = SilverText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = StatusError,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (!infoMsg.isNullOrBlank()) {
+                    Text(
+                        text = infoMsg.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CyberTeal,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        errorMsg = null
+                        RuntimeFirebaseConfig.applyFromJsonString(context, pastedJson)
+                            .onSuccess { onConfigured() }
+                            .onFailure { errorMsg = it.localizedMessage ?: "Invalid google-services.json content." }
+                    },
+                    enabled = pastedJson.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonViolet,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Activate Firebase & Launch")
+                }
+
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString("GOOGLE_SERVICES_JSON"))
+                        infoMsg = "Copied secret name: GOOGLE_SERVICES_JSON"
+                    }
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MutedSilver, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Copy Secret Name: GOOGLE_SERVICES_JSON", color = MutedSilver)
+                }
             }
         }
     }
