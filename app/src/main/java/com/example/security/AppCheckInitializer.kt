@@ -22,7 +22,10 @@ private var appCheckConfigured = false
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         val appCtx = context.applicationContext
-        if (!RuntimeFirebaseConfig.ensureInitialized(appCtx)) {
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
+            FirebaseApp.initializeApp(appCtx)
+        }
+        if (FirebaseApp.getApps(appCtx).isEmpty()) {
             Log.w(TAG, "FirebaseApp is not configured in this build; skipping App Check setup.")
             return
         }

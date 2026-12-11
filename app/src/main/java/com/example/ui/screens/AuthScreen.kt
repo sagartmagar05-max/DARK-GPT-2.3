@@ -78,7 +78,6 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
-import com.example.security.RuntimeFirebaseConfig
 import com.example.ui.theme.CyberTeal
 import com.example.ui.theme.DarkObsidian
 import com.example.ui.theme.DarkOutline
@@ -95,6 +94,7 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
@@ -113,13 +113,10 @@ private fun resolveDefaultWebClientId(context: Context): String? {
         "string",
         context.packageName
     )
-    if (resId != 0) {
-        val fromRes = runCatching { context.getString(resId) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-        if (fromRes != null) return fromRes
-    }
-    return RuntimeFirebaseConfig.getSavedWebClientId(context)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -226,14 +223,19 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val auth = runCatching { Firebase.auth }.getOrNull()
+    val auth = runCatching {
+        if (FirebaseApp.getApps(context).isEmpty()) {
+            FirebaseApp.initializeApp(context)
+        }
+        if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+    }.getOrNull()
     if (auth == null) {
-        onAuthError("Firebase is not initialized in this APK build.")
+        onAuthError("Firebase is not bundled in this APK build. Please install the APK exported directly from AI Studio, or add GOOGLE_SERVICES_JSON in GitHub Secrets and rebuild.")
         return
     }
     val clientId = resolveDefaultWebClientId(context)
     if (clientId == null) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        onAuthError("Google Sign-In configuration (default_web_client_id) is missing in this APK build. Please install the APK exported from AI Studio or configure GOOGLE_SERVICES_JSON.")
         return
     }
     scope.launch {
