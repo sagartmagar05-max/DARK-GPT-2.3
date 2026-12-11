@@ -2,24 +2,32 @@ package com.example.assistant
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.local.MediaStorage
 import com.example.data.model.ImageStylePreset
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.ImageConfig
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.ImageSize
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val MEDIA_TAG = "MediaGenClient"
-private const val IMAGE_TIMEOUT_MS = 60_000L
+private const val PRIMARY_IMAGE_MODEL = "gemini-nano-banana-2.1"
+private const val FALLBACK_IMAGE_MODEL = "gemini-3-pro-image"
+private const val PRIMARY_IMAGE_TIMEOUT_MS = 45_000L
+private const val FALLBACK_IMAGE_TIMEOUT_MS = 60_000L
 
 enum class StudioAspectRatio(val label: String, val ratioKey: String) {
     SQUARE("1:1 Square", "1:1"),
@@ -31,7 +39,7 @@ enum class StudioAspectRatio(val label: String, val ratioKey: String) {
 
 class MediaGenerationClient {
 
-    private fun buildImageModel(aspectRatioKey: String): GenerativeModel {
+    private fun buildImageModel(modelName: String, aspectRatioKey: String): GenerativeModel {
         val sdkAspect = when (aspectRatioKey) {
             "16:9" -> AspectRatio.LANDSCAPE_16x9
             "9:16" -> AspectRatio.PORTRAIT_9x16
@@ -53,9 +61,68 @@ class MediaGenerationClient {
             }
         }
         return Firebase.ai.generativeModel(
-            modelName = "gemini-nano-banana-2.1",
+            modelName = modelName,
             generationConfig = config
         )
+    }
+
+    private fun extractBitmapOrThrow(response: GenerateContentResponse, modelName: String): Bitmap {
+        val candidate = response.candidates.firstOrNull()
+        val imagePart = candidate?.content?.parts
+            ?.filterIsInstance<ImagePart>()
+            ?.firstOrNull()
+        if (imagePart?.image != null) {
+            return imagePart.image
+        }
+        val textNote = candidate?.content?.parts
+            ?.filterIsInstance<TextPart>()
+            ?.firstOrNull()
+            ?.text
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+        val reason = candidate?.finishReason?.name
+        val detail = textNote ?: reason?.let { "Model finish reason: $it" } ?: "No image returned by $modelName."
+        throw IllegalStateException(detail)
+    }
+
+    private suspend fun executeWithImageFallback(
+        aspectRatioKey: String,
+        call: suspend (GenerativeModel, String) -> GenerateContentResponse
+    ): Bitmap {
+        try {
+            return withTimeout(PRIMARY_IMAGE_TIMEOUT_MS) {
+                val model = buildImageModel(PRIMARY_IMAGE_MODEL, aspectRatioKey)
+                val response = call(model, PRIMARY_IMAGE_MODEL)
+                extractBitmapOrThrow(response, PRIMARY_IMAGE_MODEL)
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(MEDIA_TAG, "Primary image model timed out; trying $FALLBACK_IMAGE_MODEL", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientGeminiFailure(e)) {
+                throw e
+            }
+            Log.w(MEDIA_TAG, "Primary image model transient error; trying $FALLBACK_IMAGE_MODEL", e)
+        }
+
+        return try {
+            withTimeout(FALLBACK_IMAGE_TIMEOUT_MS) {
+                val fallbackModel = buildImageModel(FALLBACK_IMAGE_MODEL, aspectRatioKey)
+                val response = call(fallbackModel, FALLBACK_IMAGE_MODEL)
+                extractBitmapOrThrow(response, FALLBACK_IMAGE_MODEL)
+            }
+        } catch (e: TimeoutCancellationException) {
+            throw IllegalStateException("Image generation timed out. Please try again with a stable connection.", e)
+        } catch (e: QuotaExceededException) {
+            throw IllegalStateException("Image generation quota exceeded. Please try again shortly.", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(MEDIA_TAG, "Image fallback failed", e)
+            throw e
+        }
     }
 
     suspend fun generateImage(
@@ -70,26 +137,8 @@ class MediaGenerationClient {
         } else {
             cleanPrompt
         }
-
-        return try {
-            withTimeout(IMAGE_TIMEOUT_MS) {
-                val model = buildImageModel(aspectRatioKey)
-                val response = model.generateContent(finalPrompt)
-                val imagePart = response.candidates.firstOrNull()
-                    ?.content?.parts?.filterIsInstance<ImagePart>()
-                    ?.firstOrNull()
-                imagePart?.image
-                    ?: throw IllegalStateException("No image was returned by gemini-nano-banana-2.1.")
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw IllegalStateException("Image generation timed out after 60 seconds.", e)
-        } catch (e: QuotaExceededException) {
-            throw IllegalStateException("Image generation quota exceeded. Please try again shortly.", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(MEDIA_TAG, "generateImage failed", e)
-            throw e
+        return executeWithImageFallback(aspectRatioKey) { model, _ ->
+            model.generateContent(finalPrompt)
         }
     }
 
@@ -100,31 +149,14 @@ class MediaGenerationClient {
     ): Bitmap {
         val cleanInstruction = editInstruction.trim()
         require(cleanInstruction.isNotBlank()) { "Please describe how to edit this photo." }
-
-        return try {
-            withTimeout(IMAGE_TIMEOUT_MS) {
-                val model = buildImageModel(aspectRatioKey)
-                val response = model.generateContent(
-                    content {
-                        image(inputBitmap)
-                        text(cleanInstruction)
-                    }
-                )
-                val imagePart = response.candidates.firstOrNull()
-                    ?.content?.parts?.filterIsInstance<ImagePart>()
-                    ?.firstOrNull()
-                imagePart?.image
-                    ?: throw IllegalStateException("No edited image was returned by the model.")
-            }
-        } catch (e: TimeoutCancellationException) {
-            throw IllegalStateException("Image editing timed out after 60 seconds.", e)
-        } catch (e: QuotaExceededException) {
-            throw IllegalStateException("Image editing quota exceeded. Please try again shortly.", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(MEDIA_TAG, "editImage failed", e)
-            throw e
+        val scaledBitmap = MediaStorage.scaleDownSafely(inputBitmap, maxDimension = 1024)
+        return executeWithImageFallback(aspectRatioKey) { model, _ ->
+            model.generateContent(
+                content {
+                    image(scaledBitmap)
+                    text(cleanInstruction)
+                }
+            )
         }
     }
 
@@ -152,11 +184,12 @@ class MediaGenerationClient {
     ): List<Bitmap> {
         val total = scenes.size
         val frames = ArrayList<Bitmap>(total)
+        val safeReference = referenceBitmap?.let { MediaStorage.scaleDownSafely(it, maxDimension = 1024) }
         scenes.forEachIndexed { index, scene ->
             val styledPrompt = "${scene.visualPrompt}. Cinematic film frame, high detail, consistent character & lighting."
-            val frame = if (referenceBitmap != null) {
+            val frame = if (safeReference != null) {
                 editImage(
-                    inputBitmap = referenceBitmap,
+                    inputBitmap = safeReference,
                     editInstruction = "Animate this reference image into Scene ${index + 1} of $total: $styledPrompt. Preserve subject identity while introducing dynamic cinematic motion and camera framing.",
                     aspectRatioKey = aspectRatioKey
                 )

@@ -465,7 +465,11 @@ fun HomeScreen(
                                         text = { Text("Export Conversation", color = CyberTeal) },
                                         onClick = {
                                             showChatMenu = false
-                                            exportConvLauncher.launch("darkgpt_chat_${System.currentTimeMillis()}.txt")
+                                            try {
+                                                exportConvLauncher.launch("darkgpt_chat_${System.currentTimeMillis()}.txt")
+                                            } catch (_: Exception) {
+                                                onShowToast("No file manager available to export chat.")
+                                            }
                                         }
                                     )
                                     DropdownMenuItem(
@@ -589,11 +593,15 @@ fun HomeScreen(
                             onRegenerate = onRegenerateLast,
                             onDelete = { onDeleteMessage(message) },
                             onShare = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, message.text)
+                                try {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, message.text)
+                                    }
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share DARK GPT message"))
+                                } catch (_: Exception) {
+                                    onShowToast("No app available to share message.")
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share DARK GPT message"))
                             },
                             onToggleFavorite = { onToggleChatFavorite(message) },
                             onSpeak = { onSpeakText(message.text) }
@@ -643,7 +651,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            if (attachedBitmap != null) {
+                            if (attachedBitmap != null && !attachedBitmap!!.isRecycled) {
                                 Image(
                                     bitmap = attachedBitmap!!.asImageBitmap(),
                                     contentDescription = "Attached photo",
@@ -776,9 +784,13 @@ fun HomeScreen(
                                         leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, tint = NeonViolet) },
                                         onClick = {
                                             showAttachMenu = false
-                                            photoPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
+                                            try {
+                                                photoPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            } catch (_: Exception) {
+                                                onShowToast("Unable to open photo picker on this device.")
+                                            }
                                         }
                                     )
                                     DropdownMenuItem(
@@ -786,7 +798,11 @@ fun HomeScreen(
                                         leadingIcon = { Icon(Icons.Rounded.UploadFile, contentDescription = null, tint = CyberTeal) },
                                         onClick = {
                                             showAttachMenu = false
-                                            docPicker.launch(arrayOf("application/pdf", "text/*"))
+                                            try {
+                                                docPicker.launch(arrayOf("application/pdf", "text/*"))
+                                            } catch (_: Exception) {
+                                                onShowToast("No document picker available on this device.")
+                                            }
                                         }
                                     )
                                 }
@@ -794,9 +810,13 @@ fun HomeScreen(
 
                             IconButton(
                                 onClick = {
-                                    photoPicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
+                                    try {
+                                        photoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    } catch (_: Exception) {
+                                        onShowToast("Unable to open photo picker on this device.")
+                                    }
                                 },
                                 modifier = Modifier
                                     .size(38.dp)
@@ -812,7 +832,11 @@ fun HomeScreen(
 
                             IconButton(
                                 onClick = {
-                                    docPicker.launch(arrayOf("application/pdf", "text/*"))
+                                    try {
+                                        docPicker.launch(arrayOf("application/pdf", "text/*"))
+                                    } catch (_: Exception) {
+                                        onShowToast("No document picker available on this device.")
+                                    }
                                 },
                                 modifier = Modifier
                                     .size(38.dp)

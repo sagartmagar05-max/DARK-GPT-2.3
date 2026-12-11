@@ -36,6 +36,7 @@ class MediaStorage(private val context: Context) {
     }
 
     suspend fun saveBitmap(fileName: String, bitmap: Bitmap): File = withContext(Dispatchers.IO) {
+        require(!bitmap.isRecycled) { "Cannot save recycled image." }
         val safeName = fileName.replace(Regex("[^a-zA-Z0-9._\\-]"), "_")
         val file = File(mediaDir, safeName)
         FileOutputStream(file).use { out ->
@@ -65,7 +66,8 @@ class MediaStorage(private val context: Context) {
         val subDir = File(mediaDir, safePrefix).apply {
             if (!exists()) mkdirs()
         }
-        frames.mapIndexed { index, bitmap ->
+        frames.mapIndexedNotNull { index, bitmap ->
+            if (bitmap.isRecycled) return@mapIndexedNotNull null
             val name = "$safePrefix/scene_${index + 1}.png"
             val outFile = File(subDir, "scene_${index + 1}.png")
             FileOutputStream(outFile).use { out ->
@@ -98,8 +100,18 @@ class MediaStorage(private val context: Context) {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        try {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            }
+        } catch (_: OutOfMemoryError) {
+            val lowRamOpts = BitmapFactory.Options().apply {
+                inSampleSize = (sample * 2).coerceAtLeast(2)
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, lowRamOpts)
+            }
         } ?: throw IllegalStateException("Could not decode selected photo.")
     }
 
@@ -140,6 +152,7 @@ class MediaStorage(private val context: Context) {
 
     suspend fun saveBitmapToDeviceGallery(bitmap: Bitmap, title: String): Result<String> = withContext(Dispatchers.IO) {
         try {
+            require(!bitmap.isRecycled) { "Image is no longer available in memory." }
             val safeTitle = title.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "DarkGPT" }
             val displayName = "${safeTitle}_${System.currentTimeMillis()}.png"
             val values = ContentValues().apply {
@@ -252,6 +265,20 @@ class MediaStorage(private val context: Context) {
     }
 
     companion object {
+        fun scaleDownSafely(bitmap: Bitmap, maxDimension: Int = 1024): Bitmap {
+            require(!bitmap.isRecycled) { "Selected photo is no longer available. Please pick it again." }
+            if (bitmap.width <= maxDimension && bitmap.height <= maxDimension) {
+                return bitmap
+            }
+            val ratio = minOf(
+                maxDimension.toFloat() / bitmap.width.coerceAtLeast(1),
+                maxDimension.toFloat() / bitmap.height.coerceAtLeast(1)
+            )
+            val targetW = (bitmap.width * ratio).toInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * ratio).toInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        }
+
         fun decodeBase64BitmapLowRam(base64: String, maxDim: Int = 540): Bitmap? {
             if (base64.isBlank()) return null
             return try {
@@ -269,6 +296,8 @@ class MediaStorage(private val context: Context) {
                 }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             } catch (_: Exception) {
+                null
+            } catch (_: OutOfMemoryError) {
                 null
             }
         }

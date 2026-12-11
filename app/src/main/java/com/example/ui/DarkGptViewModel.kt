@@ -15,6 +15,7 @@ import com.example.assistant.GeminiAssistantClient
 import com.example.assistant.MediaGenerationClient
 import com.example.assistant.StudioAspectRatio
 import com.example.assistant.VideoStoryboard
+import com.example.assistant.friendlyAiErrorMessage
 import com.example.data.local.AssistantPreferences
 import com.example.data.local.AssistantSettings
 import com.example.data.local.ChatFontSizeOption
@@ -38,6 +39,7 @@ import com.example.system.NetworkMonitor
 import com.example.voice.VoiceEngine
 import com.example.voice.VoiceState
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -521,7 +523,7 @@ class DarkGptViewModel(
                 Log.e(TAG, "Chat reply failed", e)
                 repository.logSystemEvent("AI_CHAT", "ERROR", e.localizedMessage ?: "Chat error")
                 _streamingReply.value = null
-                _chatError.value = e.localizedMessage ?: "AI request failed."
+                _chatError.value = friendlyAiErrorMessage(e, "AI request failed. Please try again.")
                 voiceEngine.setIdle()
             } finally {
                 _isSendingChat.value = false
@@ -681,12 +683,16 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("IMAGE_GEN", "ERROR", e.localizedMessage ?: "Image failure")
-                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Failed to generate image.")
+                _imageGenState.value = ImageGenUiState.Error(friendlyAiErrorMessage(e, "Failed to generate image."))
             }
         }
     }
 
     fun editImage(inputBitmap: Bitmap, editInstruction: String, aspectRatio: StudioAspectRatio) {
+        if (inputBitmap.isRecycled) {
+            _imageGenState.value = ImageGenUiState.Error("Selected photo is no longer in memory. Please pick it again.")
+            return
+        }
         val cleanInstruction = editInstruction.trim()
         if (cleanInstruction.isBlank()) {
             _imageGenState.value = ImageGenUiState.Error("Please describe how to transform this photo.")
@@ -707,12 +713,16 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("IMAGE_EDIT", "ERROR", e.localizedMessage ?: "Edit failure")
-                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Failed to edit image.")
+                _imageGenState.value = ImageGenUiState.Error(friendlyAiErrorMessage(e, "Failed to edit image."))
             }
         }
     }
 
     fun removeBackground(inputBitmap: Bitmap, aspectRatio: StudioAspectRatio) {
+        if (inputBitmap.isRecycled) {
+            _imageGenState.value = ImageGenUiState.Error("Selected photo is no longer in memory. Please pick it again.")
+            return
+        }
         imageJob?.cancel()
         imageJob = viewModelScope.launch {
             val gate = guardFeatureAndQuota(featureConfig.value.imageGenEnabled, "Background Removal")
@@ -728,12 +738,16 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("BG_REMOVE", "ERROR", e.localizedMessage ?: "BG removal failure")
-                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Background removal failed.")
+                _imageGenState.value = ImageGenUiState.Error(friendlyAiErrorMessage(e, "Background removal failed."))
             }
         }
     }
 
     fun enhanceImage(inputBitmap: Bitmap, aspectRatio: StudioAspectRatio) {
+        if (inputBitmap.isRecycled) {
+            _imageGenState.value = ImageGenUiState.Error("Selected photo is no longer in memory. Please pick it again.")
+            return
+        }
         imageJob?.cancel()
         imageJob = viewModelScope.launch {
             val gate = guardFeatureAndQuota(featureConfig.value.imageGenEnabled, "Image Enhancement")
@@ -749,7 +763,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("IMAGE_ENHANCE", "ERROR", e.localizedMessage ?: "Enhance failure")
-                _imageGenState.value = ImageGenUiState.Error(e.localizedMessage ?: "Image enhancement failed.")
+                _imageGenState.value = ImageGenUiState.Error(friendlyAiErrorMessage(e, "Image enhancement failed."))
             }
         }
     }
@@ -782,6 +796,10 @@ class DarkGptViewModel(
     }
 
     fun saveImageToDeviceGallery(bitmap: Bitmap, title: String) {
+        if (bitmap.isRecycled) {
+            _statusToast.value = "Image is no longer available to save."
+            return
+        }
         viewModelScope.launch {
             val res = mediaStorage.saveBitmapToDeviceGallery(bitmap, title)
             _statusToast.value = res.getOrElse { it.localizedMessage ?: "Failed to save to gallery." }
@@ -881,7 +899,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("VIDEO_GEN", "ERROR", e.localizedMessage ?: "Video failed")
-                _videoGenState.value = VideoGenUiState.Error(e.localizedMessage ?: "AI video synthesis failed.")
+                _videoGenState.value = VideoGenUiState.Error(friendlyAiErrorMessage(e, "AI video synthesis failed."))
             }
         }
     }
@@ -907,7 +925,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("VIDEO_ASSIST", "ERROR", e.localizedMessage ?: "Error")
-                _videoAssistState.value = TextToolUiState.Error(e.localizedMessage ?: "Failed.")
+                _videoAssistState.value = TextToolUiState.Error(friendlyAiErrorMessage(e, "Video assistant failed."))
             }
         }
     }
@@ -974,7 +992,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("CODE_HELPER", "ERROR", e.localizedMessage ?: "Code helper failed")
-                _codeStudioState.value = TextToolUiState.Error(e.localizedMessage ?: "Code generation failed.")
+                _codeStudioState.value = TextToolUiState.Error(friendlyAiErrorMessage(e, "Code generation failed."))
             }
         }
     }
@@ -1032,7 +1050,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("GAME_CREATOR", "ERROR", e.localizedMessage ?: "Game creator failed")
-                _gameCreatorState.value = GameCreatorUiState.Error(e.localizedMessage ?: "Game creation failed.")
+                _gameCreatorState.value = GameCreatorUiState.Error(friendlyAiErrorMessage(e, "Game creation failed."))
             }
         }
     }
@@ -1086,7 +1104,7 @@ class DarkGptViewModel(
                 throw e
             } catch (e: Exception) {
                 repository.logSystemEvent("DOC_TOOLS", "ERROR", e.localizedMessage ?: "Doc tool failed")
-                _docToolsState.value = TextToolUiState.Error(e.localizedMessage ?: "Document processing failed.")
+                _docToolsState.value = TextToolUiState.Error(friendlyAiErrorMessage(e, "Document processing failed."))
             }
         }
     }
@@ -1325,8 +1343,7 @@ class DarkGptViewModel(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
                 val dbId = app.getString(R.string.firestore_database_id)
-                val db = runCatching { FirebaseFirestore.getInstance(dbId) }
-                    .getOrElse { FirebaseFirestore.getInstance() }
+                val db = FirebaseFirestore.getInstance(FirebaseApp.getInstance(), dbId)
                 DarkGptViewModel(
                     currentUserId = currentUserId,
                     initialDisplayName = displayName,

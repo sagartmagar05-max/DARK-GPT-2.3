@@ -132,6 +132,7 @@ fun ProfileSettingsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDeleteAccountConfirm by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
 
     val exportConvLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
@@ -428,7 +429,7 @@ fun ProfileSettingsScreen(
                     iconTint = NeonViolet,
                     title = "Theme",
                     trailingText = "Dark Purple",
-                    onClick = {},
+                    onClick = { showThemeDialog = true },
                     testTag = "setting_theme_row"
                 )
 
@@ -557,7 +558,11 @@ fun ProfileSettingsScreen(
                     trailingText = if (activeHasMessages) ".txt" else "Empty",
                     onClick = {
                         if (activeHasMessages) {
-                            exportConvLauncher.launch("darkgpt_chat_${System.currentTimeMillis()}.txt")
+                            try {
+                                exportConvLauncher.launch("darkgpt_chat_${System.currentTimeMillis()}.txt")
+                            } catch (_: Exception) {
+                                onShowToast("No file manager available to export conversation.")
+                            }
                         } else {
                             onShowToast("Start or open a conversation first to export.")
                         }
@@ -687,6 +692,26 @@ fun ProfileSettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text("OK", color = NeonViolet)
+                }
+            }
+        )
+    }
+
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = DarkSurfaceElevated,
+            titleContentColor = SilverText,
+            textContentColor = MutedSilver,
+            title = { Text("Dark Purple Theme") },
+            text = {
+                Text(
+                    "Dark GPT uses the high-contrast Dark Obsidian & Neon Violet theme across all AI studios for comfortable OLED readability."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
                     Text("OK", color = NeonViolet)
                 }
             }

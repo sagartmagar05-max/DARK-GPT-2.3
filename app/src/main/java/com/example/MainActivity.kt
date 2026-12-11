@@ -183,6 +183,12 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        runCatching { configureAppCheck(this, intent) }
+    }
 }
 
 @Composable
@@ -339,7 +345,13 @@ private fun FirebaseSetupNoticeScreen(
                 )
 
                 OutlinedButton(
-                    onClick = { jsonPicker.launch(arrayOf("application/json", "*/*")) },
+                    onClick = {
+                        try {
+                            jsonPicker.launch(arrayOf("application/json", "*/*"))
+                        } catch (_: Exception) {
+                            errorMsg = "No file picker available. Paste google-services.json below instead."
+                        }
+                    },
                     border = BorderStroke(1.dp, CyberTeal),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -501,7 +513,12 @@ fun DarkGptStudioShell(user: FirebaseUser) {
             vm.startVoiceDictation(callback)
         } else {
             pendingVoiceCallback = callback
-            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            try {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } catch (_: Exception) {
+                pendingVoiceCallback = null
+                vm.showToast("Unable to request microphone permission on this device.")
+            }
         }
     }
 
@@ -596,7 +613,7 @@ fun DarkGptStudioShell(user: FirebaseUser) {
                             currentTab = DarkGptTab.PROFILE
                         }
                         DrawerDestination.ABOUT -> showAboutDialog = true
-                        DrawerDestination.SHARE -> shareAppInvite(context)
+                        DrawerDestination.SHARE -> shareAppInvite(context, vm::showToast)
                     }
                 }
             )
@@ -882,7 +899,7 @@ fun DarkGptStudioShell(user: FirebaseUser) {
                                 onToggleFavorite = vm::toggleCreationFavorite,
                                 onDeleteCreation = vm::deleteCreation,
                                 onShareImage = { bmp, prompt ->
-                                    shareGeneratedBitmap(context, bmp, prompt)
+                                    shareGeneratedBitmap(context, bmp, prompt, vm::showToast)
                                 },
                                 onEnsureThumbnailLoaded = vm::ensureThumbnailLoaded,
                                 onDecodePickedPhoto = vm::decodePickedPhoto,
@@ -982,7 +999,7 @@ fun DarkGptStudioShell(user: FirebaseUser) {
     }
 }
 
-private fun shareAppInvite(context: Context) {
+private fun shareAppInvite(context: Context, onShowToast: (String) -> Unit) {
     try {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -993,10 +1010,20 @@ private fun shareAppInvite(context: Context) {
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share Dark GPT"))
     } catch (_: Exception) {
+        onShowToast("No app available to share.")
     }
 }
 
-private fun shareGeneratedBitmap(context: Context, bitmap: Bitmap, prompt: String) {
+private fun shareGeneratedBitmap(
+    context: Context,
+    bitmap: Bitmap,
+    prompt: String,
+    onShowToast: (String) -> Unit
+) {
+    if (bitmap.isRecycled) {
+        onShowToast("Image is no longer in memory. Re-open it from gallery first.")
+        return
+    }
     try {
         val dir = File(context.cacheDir, "shared_images").apply { if (!exists()) mkdirs() }
         val outFile = File(dir, "dark_gpt_${System.currentTimeMillis()}.png")
@@ -1016,5 +1043,6 @@ private fun shareGeneratedBitmap(context: Context, bitmap: Bitmap, prompt: Strin
         }
         context.startActivity(Intent.createChooser(shareIntent, "Share AI Image"))
     } catch (_: Exception) {
+        onShowToast("Unable to share image on this device.")
     }
 }

@@ -685,9 +685,13 @@ fun UpgradeScreen(
 
                     OutlinedButton(
                         onClick = {
-                            screenshotPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            try {
+                                screenshotPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            } catch (_: Exception) {
+                                onShowToast("Unable to open photo picker on this device.")
+                            }
                         },
                         enabled = !isSubmittingPayment,
                         border = BorderStroke(1.dp, CyberTeal),

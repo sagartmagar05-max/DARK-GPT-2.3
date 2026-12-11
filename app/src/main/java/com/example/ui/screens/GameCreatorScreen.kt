@@ -371,7 +371,11 @@ fun GameCreatorScreen(
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy HTML", tint = SilverText)
                                         }
                                         IconButton(onClick = {
-                                            exportHtmlLauncher.launch("darkgpt_game_${System.currentTimeMillis()}.html")
+                                            try {
+                                                exportHtmlLauncher.launch("darkgpt_game_${System.currentTimeMillis()}.html")
+                                            } catch (_: Exception) {
+                                                onShowToast("No file manager available to export HTML.")
+                                            }
                                         }) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Export .html", tint = PlasmaMagenta)
                                         }
@@ -407,6 +411,7 @@ fun GameCreatorScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(Color.Black)
                                     ) {
+                                        val loadKey = gameState.htmlCode to reloadNonce
                                         AndroidView(
                                             factory = { ctx ->
                                                 WebView(ctx).apply {
@@ -420,7 +425,7 @@ fun GameCreatorScreen(
                                                             request: WebResourceRequest?
                                                         ): Boolean = true
                                                     }
-                                                    tag = reloadNonce
+                                                    tag = loadKey
                                                     loadDataWithBaseURL(
                                                         "https://darkgpt.local/",
                                                         gameState.htmlCode,
@@ -431,8 +436,8 @@ fun GameCreatorScreen(
                                                 }
                                             },
                                             update = { webView ->
-                                                if (webView.tag != reloadNonce) {
-                                                    webView.tag = reloadNonce
+                                                if (webView.tag != loadKey) {
+                                                    webView.tag = loadKey
                                                     webView.loadDataWithBaseURL(
                                                         "https://darkgpt.local/",
                                                         gameState.htmlCode,
@@ -441,6 +446,10 @@ fun GameCreatorScreen(
                                                         null
                                                     )
                                                 }
+                                            },
+                                            onRelease = { webView ->
+                                                webView.stopLoading()
+                                                webView.destroy()
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -475,7 +484,11 @@ fun GameCreatorScreen(
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = SilverText)
                                         }
                                         IconButton(onClick = {
-                                            exportTextLauncher.launch("darkgpt_game_design_${System.currentTimeMillis()}.txt")
+                                            try {
+                                                exportTextLauncher.launch("darkgpt_game_design_${System.currentTimeMillis()}.txt")
+                                            } catch (_: Exception) {
+                                                onShowToast("No file manager available to export blueprint.")
+                                            }
                                         }) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Export .txt", tint = NeonViolet)
                                         }

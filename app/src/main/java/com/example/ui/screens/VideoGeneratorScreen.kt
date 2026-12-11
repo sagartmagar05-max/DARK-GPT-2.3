@@ -267,7 +267,7 @@ fun VideoGeneratorScreen(
                 if (activeStudioMode == "AI Video Reel") {
                     item(key = "video_prompt_card") {
                         Column {
-                            if (referenceBitmap != null) {
+                            if (referenceBitmap != null && !referenceBitmap!!.isRecycled) {
                                 Surface(
                                     color = DarkSurfaceElevated,
                                     shape = RoundedCornerShape(14.dp),
@@ -308,7 +308,7 @@ fun VideoGeneratorScreen(
                                 onValueChange = { promptText = it },
                                 placeholder = {
                                     Text(
-                                        text = if (referenceBitmap != null) {
+                                        text = if (referenceBitmap != null && !referenceBitmap!!.isRecycled) {
                                             "Describe camera motion and story for this image…"
                                         } else {
                                             stringResource(id = R.string.video_prompt_placeholder)
@@ -348,9 +348,13 @@ fun VideoGeneratorScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        photoPicker.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
+                                        try {
+                                            photoPicker.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        } catch (_: Exception) {
+                                            onShowToast("Unable to open photo picker on this device.")
+                                        }
                                     },
                                     border = BorderStroke(1.dp, CyberTeal.copy(alpha = 0.7f)),
                                     shape = RoundedCornerShape(12.dp)
@@ -718,7 +722,11 @@ fun VideoGeneratorScreen(
                                                         Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = SilverText)
                                                     }
                                                     IconButton(onClick = {
-                                                        exportAssistLauncher.launch("darkgpt_video_${System.currentTimeMillis()}.txt")
+                                                        try {
+                                                            exportAssistLauncher.launch("darkgpt_video_${System.currentTimeMillis()}.txt")
+                                                        } catch (_: Exception) {
+                                                            onShowToast("No file manager available to export script.")
+                                                        }
                                                     }) {
                                                         Icon(Icons.Rounded.Download, contentDescription = "Export", tint = NeonViolet)
                                                     }
@@ -835,7 +843,7 @@ private fun AiReelPlayerCard(
             ) {
                 Crossfade(targetState = safeIdx, label = "scene_crossfade") { idx ->
                     val frame = video.frames.getOrNull(idx)
-                    if (frame != null) {
+                    if (frame != null && !frame.isRecycled) {
                         Image(
                             bitmap = frame.asImageBitmap(),
                             contentDescription = video.captions.getOrNull(idx) ?: "Scene ${idx + 1}",

@@ -236,7 +236,13 @@ fun DocumentToolsScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { docPicker.launch(arrayOf("application/pdf", "text/*")) },
+                    onClick = {
+                        try {
+                            docPicker.launch(arrayOf("application/pdf", "text/*"))
+                        } catch (_: Exception) {
+                            onShowToast("No document picker available on this device.")
+                        }
+                    },
                     border = BorderStroke(1.dp, CyberTeal.copy(alpha = 0.7f)),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -364,7 +370,11 @@ fun DocumentToolsScreen(
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", tint = SilverText)
                                         }
                                         IconButton(onClick = {
-                                            exportDocLauncher.launch("darkgpt_${System.currentTimeMillis()}.txt")
+                                            try {
+                                                exportDocLauncher.launch("darkgpt_${System.currentTimeMillis()}.txt")
+                                            } catch (_: Exception) {
+                                                onShowToast("No file manager available to export file.")
+                                            }
                                         }) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Export .txt", tint = NeonViolet)
                                         }

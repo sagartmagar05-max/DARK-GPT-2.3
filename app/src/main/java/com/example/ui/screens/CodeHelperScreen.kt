@@ -378,7 +378,11 @@ fun CodeHelperScreen(
                                                 htmlPreviewSnippet != null -> "html"
                                                 else -> "txt"
                                             }
-                                            exportLauncher.launch("darkgpt_code_${System.currentTimeMillis()}.$ext")
+                                            try {
+                                                exportLauncher.launch("darkgpt_code_${System.currentTimeMillis()}.$ext")
+                                            } catch (_: Exception) {
+                                                onShowToast("No file manager available to export code.")
+                                            }
                                         }) {
                                             Icon(Icons.Rounded.Download, contentDescription = "Export file", tint = NeonViolet)
                                         }
@@ -407,6 +411,7 @@ fun CodeHelperScreen(
                                                             request: WebResourceRequest?
                                                         ): Boolean = true
                                                     }
+                                                    tag = htmlPreviewSnippet
                                                     loadDataWithBaseURL(
                                                         "https://darkgpt.local/",
                                                         htmlPreviewSnippet,
@@ -417,13 +422,20 @@ fun CodeHelperScreen(
                                                 }
                                             },
                                             update = { webView ->
-                                                webView.loadDataWithBaseURL(
-                                                    "https://darkgpt.local/",
-                                                    htmlPreviewSnippet,
-                                                    "text/html",
-                                                    "UTF-8",
-                                                    null
-                                                )
+                                                if (webView.tag != htmlPreviewSnippet) {
+                                                    webView.tag = htmlPreviewSnippet
+                                                    webView.loadDataWithBaseURL(
+                                                        "https://darkgpt.local/",
+                                                        htmlPreviewSnippet,
+                                                        "text/html",
+                                                        "UTF-8",
+                                                        null
+                                                    )
+                                                }
+                                            },
+                                            onRelease = { webView ->
+                                                webView.stopLoading()
+                                                webView.destroy()
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )

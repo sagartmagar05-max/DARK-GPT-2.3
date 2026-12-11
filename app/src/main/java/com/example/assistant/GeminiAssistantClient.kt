@@ -2,11 +2,13 @@ package com.example.assistant
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.data.local.MediaStorage
 import com.example.data.model.ChatPersonality
 import com.example.data.model.StudioMode
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.FirebaseAIException
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
@@ -23,12 +25,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 private const val TAG = "GeminiAssistant"
 private const val PRIMARY_TIMEOUT_MS = 30_000L
 private const val FALLBACK_TIMEOUT_MS = 45_000L
 
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|500|502|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
 private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "unavailable",
@@ -40,7 +46,56 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "rate limit",
     "too many requests",
     "deadline exceeded",
+    "internal",
+    "connection"
 )
+
+internal fun isTransientGeminiFailure(e: Throwable): Boolean {
+    val causes = generateSequence(e) { it.cause }.toList()
+    if (causes.any { it is RequestTimeoutException || it is QuotaExceededException || it is IOException }) {
+        return true
+    }
+    val combinedMsg = causes.joinToString(" ") { it.message.orEmpty() }.lowercase()
+    if ("app check" in combinedMsg || "api key" in combinedMsg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combinedMsg)) {
+        return false
+    }
+    if (causes.any { it is ServerException || it is FirebaseAIException } ||
+        TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combinedMsg)
+    ) {
+        return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(combinedMsg) ||
+            TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in combinedMsg }
+    }
+    return false
+}
+
+internal fun friendlyAiErrorMessage(
+    e: Throwable,
+    fallback: String = "AI server had a temporary issue. Please try again."
+): String {
+    val causes = generateSequence(e) { it.cause }.toList()
+    val raw = causes.joinToString(" | ") { it.message.orEmpty() }
+    val lower = raw.lowercase()
+    return when {
+        "app check" in lower || "403" in lower ->
+            "App verification failed (App Check). Please ensure you are using the official Dark GPT APK with internet enabled."
+        causes.any { it is QuotaExceededException } || "429" in lower || "quota" in lower || "resource_exhausted" in lower ->
+            "AI server is busy right now (rate limit). Please wait a few seconds and try again."
+        causes.any { it is TimeoutCancellationException || it is RequestTimeoutException || it is SocketTimeoutException } ||
+            "timed out" in lower || "deadline" in lower ->
+            "AI server took too long to respond. Please check your internet connection and retry."
+        causes.any { it is UnknownHostException || it is ConnectException } ||
+            "unable to resolve host" in lower || "network error" in lower ->
+            "Cannot reach AI server. Please check your Wi-Fi or mobile data."
+        "safety" in lower || "blocked" in lower || "prohibited" in lower ->
+            "This request was blocked by safety filters. Please adjust your prompt and try again."
+        "recycled" in lower ->
+            "Selected image is no longer in memory. Please pick the photo again."
+        else -> {
+            val clean = e.localizedMessage?.trim().orEmpty()
+            if (clean.isBlank()) fallback else clean.take(220)
+        }
+    }
+}
 
 data class VideoSceneSpec(
     val sceneNumber: Int,
@@ -72,6 +127,7 @@ class GeminiAssistantClient {
         Firebase.ai.generativeModel(
             modelName = modelName,
             generationConfig = generationConfig {
+                maxOutputTokens = 8192
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
@@ -104,10 +160,25 @@ class GeminiAssistantClient {
         )
     )
 
-    private val storyboardModel by lazy {
+    private val primaryStoryboardModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
+                maxOutputTokens = 4096
+                responseMimeType = "application/json"
+                responseSchema = storyboardSchema
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            }
+        )
+    }
+
+    private val fallbackStoryboardModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                maxOutputTokens = 4096
                 responseMimeType = "application/json"
                 responseSchema = storyboardSchema
                 thinkingConfig = thinkingConfig {
@@ -117,38 +188,25 @@ class GeminiAssistantClient {
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
     private suspend fun <T> runWithFallback(
+        primary: GenerativeModel = primaryModel,
+        fallback: GenerativeModel = fallbackModel,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
+            if (!isTransientGeminiFailure(e)) {
                 throw e
             }
             Log.w(TAG, "Primary model transient error; falling back", e)
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     fun streamAssistantReply(
@@ -180,12 +238,18 @@ class GeminiAssistantClient {
         val promptHeader =
             "[${personality.systemDirective} | $modeDirective | Language preference: $preferredLanguageLabel]"
 
+        val safeImage = if (attachedImage != null && !attachedImage.isRecycled) {
+            MediaStorage.scaleDownSafely(attachedImage, maxDimension = 1280)
+        } else {
+            null
+        }
+
         val finalBuffer = runWithFallback { model ->
             val accumulated = StringBuilder()
-            if (attachedImage != null || attachedDocBytes != null) {
+            if (safeImage != null || attachedDocBytes != null) {
                 val multimodalContent = content("user") {
-                    if (attachedImage != null) {
-                        image(attachedImage)
+                    if (safeImage != null) {
+                        image(safeImage)
                     }
                     if (attachedDocBytes != null && attachedDocMime != null) {
                         if (attachedDocMime == "application/pdf") {
@@ -335,9 +399,21 @@ class GeminiAssistantClient {
             Match narrationLine and caption to the prompt's language.
         """.trimIndent()
 
-        val responseText = withTimeout(PRIMARY_TIMEOUT_MS) {
-            storyboardModel.generateContent(prompt).text.orEmpty()
+        val rawText = runWithFallback(
+            primary = primaryStoryboardModel,
+            fallback = fallbackStoryboardModel
+        ) { model ->
+            val buffer = StringBuilder()
+            model.generateContentStream(prompt).collect { chunk ->
+                chunk.text?.let { buffer.append(it) }
+            }
+            buffer.toString().trim()
         }
+        val responseText = rawText
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
         if (responseText.isBlank()) {
             throw IllegalStateException("Storyboard generator returned empty JSON.")
         }

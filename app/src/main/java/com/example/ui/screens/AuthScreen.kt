@@ -16,13 +16,16 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,10 +69,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.security.RuntimeFirebaseConfig
 import com.example.ui.theme.CyberTeal
@@ -88,6 +95,8 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
@@ -165,6 +174,50 @@ fun attemptAutoSignIn(
     }
 }
 
+private fun friendlyGoogleSignInError(e: Exception): String {
+    return when (e) {
+        is NoCredentialException ->
+            "No Google account found on this phone. Please add a Google account in device Settings -> Accounts and try again."
+        is GetCredentialProviderConfigurationException ->
+            "Google Sign-In provider is unavailable. Please update Google Play Services on your phone and retry."
+        is GetCredentialException ->
+            e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Google Sign-In could not complete. Please try again."
+        is FirebaseNetworkException ->
+            "Network error while signing in with Google. Please check your internet connection."
+        is FirebaseAuthException ->
+            "Firebase authentication rejected this sign-in (${e.errorCode}). Please try again."
+        else ->
+            e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Google Sign-In failed. Please try again."
+    }
+}
+
+private suspend fun requestCredentialWithFallback(
+    activity: Activity,
+    credentialManager: CredentialManager,
+    clientId: String
+): Credential {
+    val primaryRequest = GetCredentialRequest.Builder()
+        .addCredentialOption(
+            GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
+        )
+        .build()
+
+    return try {
+        credentialManager.getCredential(activity, primaryRequest).credential
+    } catch (e: NoCredentialException) {
+        Log.w(AUTH_TAG, "Primary Google sign-in option returned NoCredentialException; retrying with GetGoogleIdOption", e)
+        val fallbackOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setAutoSelectEnabled(false)
+            .setServerClientId(clientId)
+            .build()
+        val fallbackRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(fallbackOption)
+            .build()
+        credentialManager.getCredential(activity, fallbackRequest).credential
+    }
+}
+
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -185,26 +238,22 @@ fun onGoogleSignInClicked(
     }
     scope.launch {
         try {
-            val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-            val request = GetCredentialRequest.Builder()
-                .addCredentialOption(signInOption)
-                .build()
             val activity = context.findActivity()
                 ?: throw IllegalStateException("Activity context required for Google Sign-In")
-            val cred = credentialManager.getCredential(activity, request).credential
+            val cred = requestCredentialWithFallback(activity, credentialManager, clientId)
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type received.")
+                onAuthError("Unexpected credential type received from Google Sign-In.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In failed.")
+            onAuthError(friendlyGoogleSignInError(e))
         }
     }
 }
@@ -223,7 +272,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -246,6 +295,7 @@ fun AuthScreen(
         modifier = modifier
             .fillMaxSize()
             .background(DarkObsidian)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("auth_screen"),
         contentAlignment = Alignment.Center
     ) {

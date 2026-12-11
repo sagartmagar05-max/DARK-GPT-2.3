@@ -577,6 +577,15 @@ class DarkGptRepository(
         }
     }
 
+    private suspend fun deleteDocumentsInBatches(docs: List<DocumentSnapshot>) {
+        if (docs.isEmpty()) return
+        docs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it.reference) }
+            batch.commit().await()
+        }
+    }
+
     suspend fun clearConversationMessages(conversationId: String): Result<Unit> {
         var path = "users/unauthenticated/chats"
         return try {
@@ -586,11 +595,7 @@ class DarkGptRepository(
                 .whereEqualTo("conversationId", conversationId)
                 .get()
                 .await()
-            if (!snapshot.isEmpty) {
-                val batch = db.batch()
-                snapshot.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(snapshot.documents)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -622,17 +627,9 @@ class DarkGptRepository(
             val uid = requireUserId()
             path = "users/$uid/chats"
             val chatsSnap = db.collection("users").document(uid).collection("chats").get().await()
-            if (!chatsSnap.isEmpty) {
-                val batch = db.batch()
-                chatsSnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(chatsSnap.documents)
             val convsSnap = db.collection("users").document(uid).collection("conversations").get().await()
-            if (!convsSnap.isEmpty) {
-                val batch = db.batch()
-                convsSnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(convsSnap.documents)
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -765,32 +762,16 @@ class DarkGptRepository(
             path = "users/$uid"
             val userDoc = db.collection("users").document(uid)
             val chatsSnap = userDoc.collection("chats").get().await()
-            if (!chatsSnap.isEmpty) {
-                val batch = db.batch()
-                chatsSnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(chatsSnap.documents)
             val convsSnap = userDoc.collection("conversations").get().await()
-            if (!convsSnap.isEmpty) {
-                val batch = db.batch()
-                convsSnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(convsSnap.documents)
             val creationsSnap = userDoc.collection("creations").get().await()
-            if (!creationsSnap.isEmpty) {
-                val batch = db.batch()
-                creationsSnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(creationsSnap.documents)
             val paySnap = db.collection("payment_requests")
                 .whereEqualTo("userId", uid)
                 .get()
                 .await()
-            if (!paySnap.isEmpty) {
-                val batch = db.batch()
-                paySnap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
-            }
+            deleteDocumentsInBatches(paySnap.documents)
             userDoc.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {

@@ -176,9 +176,13 @@ fun ImageGeneratorScreen(
 
                 IconButton(
                     onClick = {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
+                        try {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        } catch (_: Exception) {
+                            onShowToast("Unable to open photo picker on this device.")
+                        }
                     },
                     modifier = Modifier
                         .size(48.dp)
@@ -197,7 +201,7 @@ fun ImageGeneratorScreen(
                     .padding(horizontal = 16.dp)
                     .fillMaxWidth()
             ) {
-                if (pickedPhotoForEdit != null) {
+                if (pickedPhotoForEdit != null && !pickedPhotoForEdit!!.isRecycled) {
                     Surface(
                         color = DarkSurfaceElevated,
                         shape = RoundedCornerShape(14.dp),
@@ -481,15 +485,17 @@ fun ImageGeneratorScreen(
                             .padding(horizontal = 16.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Image(
-                                bitmap = imageGenState.bitmap.asImageBitmap(),
-                                contentDescription = imageGenState.prompt,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(210.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                            )
+                            if (!imageGenState.bitmap.isRecycled) {
+                                Image(
+                                    bitmap = imageGenState.bitmap.asImageBitmap(),
+                                    contentDescription = imageGenState.prompt,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(210.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                )
+                            }
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = imageGenState.prompt,
@@ -607,7 +613,7 @@ fun ImageGeneratorScreen(
                                 .clickable { onOpenSavedImage(creation) }
                         ) {
                             Box(modifier = Modifier.fillMaxSize()) {
-                                if (bmp != null) {
+                                if (bmp != null && !bmp.isRecycled) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),
                                         contentDescription = creation.title,
