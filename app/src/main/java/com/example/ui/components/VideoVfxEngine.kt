@@ -194,7 +194,7 @@ fun VideoVfxCanvasLayer(
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
+        if (w <= 1f || h <= 1f) return@Canvas
 
         // 1. Neon Rain
         if (VfxOverlayEffect.NEON_RAIN in config.overlays) {

@@ -266,6 +266,7 @@ fun HomeScreen(
     ) {
         // Cosmic ambient purple glow canvas
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(

@@ -123,6 +123,7 @@ fun SiriVoiceOrb(
                 .scale(orbScale)
         ) {
             val radius = this.size.minDimension / 2f
+            if (radius <= 1f) return@Canvas
             val center = Offset(this.size.width / 2f, this.size.height / 2f)
 
             // Outer radial aura

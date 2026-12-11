@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -257,7 +257,7 @@ fun AdminDashboardScreen(
                                     verticalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
-                                    items(payments, key = { it.requestId.ifBlank { it.id } }) { req ->
+                                    itemsIndexed(payments, key = { idx, it -> "pay_${idx}_${it.requestId.ifBlank { it.id }}" }) { _, req ->
                                         val screenshotBmp = remember(req.requestId, req.screenshotBase64) {
                                             MediaStorage.decodeBase64BitmapLowRam(req.screenshotBase64, 420)
                                         }
@@ -472,7 +472,7 @@ fun AdminDashboardScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    items(filteredUsers, key = { it.userId.ifBlank { it.id } }) { u ->
+                                    itemsIndexed(filteredUsers, key = { idx, it -> "user_${idx}_${it.userId.ifBlank { it.id }}" }) { _, u ->
                                         val isSelf = u.userId == currentUserId
                                         val effectivePlan = u.effectivePlan(isAdminUser = isSelf)
                                         val daysLeft = u.daysRemaining()
@@ -712,7 +712,7 @@ fun AdminDashboardScreen(
                                     contentPadding = PaddingValues(16.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    items(logs, key = { it.id.ifBlank { it.hashCode().toString() } }) { entry ->
+                                    itemsIndexed(logs, key = { idx, it -> "log_${idx}_${it.id}" }) { _, entry ->
                                         Surface(
                                             color = DarkSurface,
                                             shape = RoundedCornerShape(14.dp),

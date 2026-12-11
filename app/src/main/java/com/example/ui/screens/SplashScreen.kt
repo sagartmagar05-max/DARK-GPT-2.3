@@ -85,6 +85,7 @@ fun SplashScreen(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w <= 1f || h <= 1f) return@Canvas
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(

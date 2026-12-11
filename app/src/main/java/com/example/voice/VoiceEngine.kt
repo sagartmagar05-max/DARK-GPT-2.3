@@ -163,14 +163,18 @@ class VoiceEngine(private val context: Context) {
             }
     }
 
-    fun isRecognitionAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
+    fun isRecognitionAvailable(): Boolean = try {
+        SpeechRecognizer.isRecognitionAvailable(context)
+    } catch (_: Exception) {
+        false
+    }
 
     fun startListening(preferOffline: Boolean = false, onResult: (String) -> Unit) {
         onFinalTranscript = onResult
         _voiceError.value = null
         mainHandler.post {
             stopSpeakingInternal()
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
+            if (!isRecognitionAvailable()) {
                 _voiceError.value = "Speech recognition service is unavailable on this device."
                 _voiceState.value = VoiceState.IDLE
                 return@post

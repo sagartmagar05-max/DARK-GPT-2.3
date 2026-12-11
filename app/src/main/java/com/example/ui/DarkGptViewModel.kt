@@ -335,7 +335,7 @@ class DarkGptViewModel(
 
     private fun cacheThumbnailLowRam(key: String, bitmap: Bitmap) {
         val current = _cachedThumbnails.value.toMutableMap()
-        if (current.size >= 20 && !current.containsKey(key)) {
+        if (current.size >= 8 && !current.containsKey(key)) {
             val oldest = current.keys.firstOrNull()
             if (oldest != null) current.remove(oldest)
         }
@@ -1096,7 +1096,7 @@ class DarkGptViewModel(
         val key = if (creation.mediaType == "VIDEO") "${creation.localFileName}/scene_1.png" else creation.localFileName
         if (_cachedThumbnails.value.containsKey(key)) return
         viewModelScope.launch {
-            val bmp = mediaStorage.loadBitmap(key, 480)
+            val bmp = mediaStorage.loadBitmap(key, 360)
             if (bmp != null) cacheThumbnailLowRam(key, bmp)
         }
     }
@@ -1325,7 +1325,8 @@ class DarkGptViewModel(
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY]) as Application
                 val dbId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(dbId)
+                val db = runCatching { FirebaseFirestore.getInstance(dbId) }
+                    .getOrElse { FirebaseFirestore.getInstance() }
                 DarkGptViewModel(
                     currentUserId = currentUserId,
                     initialDisplayName = displayName,

@@ -14,12 +14,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Home
@@ -28,6 +38,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -38,6 +49,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
@@ -52,11 +64,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -90,6 +105,7 @@ import com.example.ui.screens.signOutUser
 import com.example.ui.theme.CyberTeal
 import com.example.ui.theme.DarkGptTheme
 import com.example.ui.theme.DarkObsidian
+import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceBright
 import com.example.ui.theme.DarkSurfaceElevated
@@ -97,6 +113,7 @@ import com.example.ui.theme.MutedSilver
 import com.example.ui.theme.NeonViolet
 import com.example.ui.theme.SilverText
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
@@ -133,8 +150,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Configure Firebase App Check before any AI or Firestore calls
-        configureAppCheck(this, intent)
+        // Configure Firebase App Check safely before any AI or Firestore calls
+        runCatching { configureAppCheck(this, intent) }
 
         enableEdgeToEdge()
         setContent {
@@ -146,12 +163,26 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun DarkGptAppRoot(auth: FirebaseAuth = Firebase.auth) {
+fun DarkGptAppRoot() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
-    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    val auth: FirebaseAuth? = remember(context) {
+        runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            if (FirebaseApp.getApps(context).isNotEmpty()) Firebase.auth else null
+        }.getOrNull()
+    }
+
+    if (auth == null) {
+        FirebaseSetupNoticeScreen()
+        return
+    }
+
+    var currentUser by remember(auth) { mutableStateOf(auth.currentUser) }
     var splashDone by rememberSaveable { mutableStateOf(false) }
     var targetProgress by remember { mutableFloatStateOf(0.25f) }
     val animatedProgress by animateFloatAsState(
@@ -168,7 +199,7 @@ fun DarkGptAppRoot(auth: FirebaseAuth = Firebase.auth) {
         onDispose { auth.removeAuthStateListener(listener) }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(auth) {
         targetProgress = 0.65f
         if (auth.currentUser == null) {
             attemptAutoSignIn(
@@ -203,6 +234,50 @@ fun DarkGptAppRoot(auth: FirebaseAuth = Firebase.auth) {
         } else {
             key(user.uid) {
                 DarkGptStudioShell(user = user)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FirebaseSetupNoticeScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkObsidian)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = DarkSurfaceElevated,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.5.dp, NeonViolet),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 440.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "DARK GPT",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = NeonViolet
+                )
+                Text(
+                    text = "Firebase Config Missing in APK",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = SilverText,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "This GitHub APK was built without app/google-services.json.\n\nTo enable Google Sign-In and AI inside GitHub APKs, add GOOGLE_SERVICES_JSON to your GitHub Repository Secrets and re-run Build Dark GPT APK, or export the APK directly from AI Studio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MutedSilver,
+                    textAlign = TextAlign.Center
+                )
             }
         }
     }
@@ -770,14 +845,17 @@ fun DarkGptStudioShell(user: FirebaseUser) {
 }
 
 private fun shareAppInvite(context: Context) {
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(
-            Intent.EXTRA_TEXT,
-            "Check out Dark GPT — AI Chat, Image & Video Studio, Code Helper, and Playable Game Creator!"
-        )
+    try {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Check out Dark GPT — AI Chat, Image & Video Studio, Code Helper, and Playable Game Creator!"
+            )
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share Dark GPT"))
+    } catch (_: Exception) {
     }
-    context.startActivity(Intent.createChooser(shareIntent, "Share Dark GPT"))
 }
 
 private fun shareGeneratedBitmap(context: Context, bitmap: Bitmap, prompt: String) {

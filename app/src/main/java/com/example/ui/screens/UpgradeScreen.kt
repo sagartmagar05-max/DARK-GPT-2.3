@@ -152,6 +152,7 @@ fun UpgradeScreen(
     ) {
         // Neon purple ambient aura background
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.width <= 1f || size.height <= 1f) return@Canvas
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(DeepViolet.copy(alpha = 0.42f), Color.Transparent),
